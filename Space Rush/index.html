@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Space Rush</title>
+    <style>
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background: #1e1e1e;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        canvas {
+            border-radius: 12px;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.2);
+        }
+    </style>
+    <!-- Phaser 3 Library from a CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+</head>
+<body>
+
+<script>
+// A flag to see if the game is over or won
+let isGameActive = true;
+
+// --- Main Game Scene ---
+class GameScene extends Phaser.Scene {
+    constructor() {
+        super('GameScene');
+        this.player = null;
+        this.cursors = null;
+        this.starfield = null;
+        this.rockBlobs = null;
+        this.greenBlobs = null;
+        this.victoryBlob = null;
+        this.score = 0;
+        this.scoreText = null;
+        this.gameOverText = null;
+        this.victoryText = null;
+    }
+
+    // --- 1. PRELOAD: Load all assets needed for the game ---
+    preload() {
+        // We're loading assets directly from Kenney.nl, a great source for free game assets.
+        this.load.setBaseURL('https://cdn.jsdelivr.net/gh/photonstorm/phaser3-examples@master/public/assets/');
+
+        // Load images
+        this.load.image('starfield', 'skies/starfield.png');
+        this.load.image('player', 'games/asteroids/ship.png');
+        this.load.image('rockBlob', 'games/asteroids/asteroid1.png'); // Renamed from asteroid
+        this.load.image('greenBlob', 'sprites/gem.png'); // Renamed from gem
+        this.load.image('victoryBlob', 'sprites/gem.png'); // New asset for winning
+    }
+
+    // --- 2. CREATE: Set up the game objects and initial state ---
+    create() {
+        isGameActive = true;
+
+        // Create a scrolling background
+        this.starfield = this.add.tileSprite(0, 0, 800, 600, 'starfield').setOrigin(0, 0);
+
+        // Create the player's spaceship
+        this.player = this.physics.add.sprite(100, 300, 'player');
+        this.player.setCollideWorldBounds(true);
+        this.player.setDamping(true);
+        this.player.setDrag(0.99);
+        this.player.setMaxVelocity(350);
+
+        // Set up keyboard input
+        this.cursors = this.input.keyboard.createCursorKeys();
+
+        // --- Physics Groups ---
+        this.rockBlobs = this.physics.add.group({ key: 'rockBlob', repeat: 0, setXY: { x: -100, y: -100 } });
+        this.greenBlobs = this.physics.add.group({ key: 'greenBlob', repeat: 0, setXY: { x: -100, y: -100 } });
+        this.victoryBlob = this.physics.add.group({ key: 'victoryBlob', repeat: 0, setXY: { x: -100, y: -100 } });
+
+        // --- Collision Detection ---
+        this.physics.add.collider(this.player, this.rockBlobs, this.hitRockBlob, null, this);
+        this.physics.add.overlap(this.player, this.greenBlobs, this.collectGreenBlob, null, this);
+        this.physics.add.overlap(this.player, this.victoryBlob, this.hitVictoryBlob, null, this);
+
+        // --- UI Elements ---
+        this.score = 0;
+        this.scoreText = this.add.text(16, 16, 'Score: 0', { fontSize: '32px', fill: '#fff', fontFamily: '"Courier New", Courier, monospace' });
+
+        this.gameOverText = this.add.text(400, 300, 'GAME OVER\nClick to Restart', { fontSize: '64px', fill: '#ff0000', align: 'center', fontFamily: '"Courier New", Courier, monospace' }).setOrigin(0.5).setVisible(false);
+        this.victoryText = this.add.text(400, 300, 'YOU WIN!\nClick to Restart', { fontSize: '64px', fill: '#00ff00', align: 'center', fontFamily: '"Courier New", Courier, monospace' }).setOrigin(0.5).setVisible(false);
+
+        // --- Timed Events for Spawning ---
+        this.time.addEvent({ delay: 1000, callback: this.spawnRockBlob, callbackScope: this, loop: true });
+        this.time.addEvent({ delay: 1500, callback: this.spawnGreenBlob, callbackScope: this, loop: true });
+        this.time.addEvent({ delay: 20000, callback: this.spawnVictoryBlob, callbackScope: this, loop: true }); // Spawn victory blob less often
+
+        // --- Restart Listener ---
+        this.input.on('pointerdown', () => {
+            if (!isGameActive) {
+                this.scene.restart();
+            }
+        });
+    }
+
+    // --- 3. UPDATE: The main game loop, runs on every frame ---
+    update() {
+        if (!isGameActive) {
+            return; // Stop everything if the game has ended
+        }
+
+        // --- Scrolling Background ---
+        this.starfield.tilePositionX += 2;
+
+        // --- Player Movement ---
+        this.player.setAcceleration(0);
+        if (this.cursors.up.isDown) { this.player.setAccelerationY(-400); }
+        else if (this.cursors.down.isDown) { this.player.setAccelerationY(400); }
+        if (this.cursors.left.isDown) { this.player.setAccelerationX(-400); }
+        else if (this.cursors.right.isDown) { this.player.setAccelerationX(400); }
+
+        // --- Object Management ---
+        const cleanup = (group) => {
+            group.children.each(child => {
+                if (child.x < -50) {
+                    child.disableBody(true, true);
+                }
+            });
+        };
+        cleanup(this.rockBlobs);
+        cleanup(this.greenBlobs);
+        cleanup(this.victoryBlob);
+    }
+
+    // --- Custom Game Functions ---
+
+    spawnRockBlob() {
+        if (!isGameActive) return;
+        const rock = this.rockBlobs.get(850, Phaser.Math.Between(50, 550));
+        if (rock) {
+            rock.setActive(true).setVisible(true);
+            rock.body.setSize(rock.width * 0.8, rock.height * 0.8);
+            rock.setVelocityX(Phaser.Math.Between(-200, -400));
+            rock.setAngularVelocity(Phaser.Math.Between(-50, 50));
+        }
+    }
+
+    spawnGreenBlob() {
+        if (!isGameActive) return;
+        const blob = this.greenBlobs.get(850, Phaser.Math.Between(100, 500));
+        if (blob) {
+            blob.setActive(true).setVisible(true);
+            blob.body.setSize(blob.width * 0.7, blob.height * 0.7);
+            blob.setVelocityX(-250);
+            blob.setAngularVelocity(0);
+        }
+    }
+
+    spawnVictoryBlob() {
+        // Only spawn a victory blob if there isn't one already active
+        if (!isGameActive || this.victoryBlob.countActive(true) > 0) return;
+        const blob = this.victoryBlob.get(850, Phaser.Math.Between(100, 500));
+        if (blob) {
+            blob.setActive(true).setVisible(true);
+            blob.body.setSize(blob.width, blob.height);
+            blob.setVelocityX(-150); // Slower and more majestic
+            blob.setAngularVelocity(20);
+        }
+    }
+
+    endGame() {
+        isGameActive = false;
+        this.physics.pause();
+        this.player.setAngularVelocity(180);
+        this.time.removeAllEvents();
+    }
+
+    hitRockBlob(player, rockBlob) {
+        this.endGame();
+        player.setTint(0xff0000); // Red tint for loss
+        this.gameOverText.setVisible(true);
+    }
+
+    hitVictoryBlob(player, victoryBlob) {
+        this.endGame();
+        player.setTint(0x00ff00); // Green tint for win
+        this.victoryText.setVisible(true);
+        victoryBlob.disableBody(true, true);
+    }
+
+    collectGreenBlob(player, greenBlob) {
+        greenBlob.disableBody(true, true);
+        this.score += 10;
+        this.scoreText.setText('Score: ' + this.score);
+    }
+}
+
+
+// --- Game Configuration ---
+const config = {
+    type: Phaser.AUTO,
+    width: 800,
+    height: 600,
+    parent: 'game-container',
+    physics: {
+        default: 'arcade',
+        arcade: {
+            gravity: { y: 0 },
+            debug: false
+        }
+    },
+    scene: GameScene
+};
+
+// --- Create the Game Instance ---
+const game = new Phaser.Game(config);
+
+</script>
+</body>
+</html>
